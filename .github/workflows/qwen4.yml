@@ -59,7 +59,7 @@ jobs:
           export LD_LIBRARY_PATH=$HOME/ll
           nohup $HOME/ll/llama-server -m $GITHUB_WORKSPACE/model/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf \
             --host 127.0.0.1 --port 9931 --api-key "$QWEN_KEY" --alias qwen4-uncensored \
-            -c 8192 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
+            -c 131072 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
             > $HOME/server.log 2>&1 &
           echo $! > $HOME/server.pid
           curl -sL --retry 3 -o $HOME/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
