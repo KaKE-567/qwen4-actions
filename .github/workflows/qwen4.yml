@@ -5,9 +5,7 @@ on:
     - cron: '0 */6 * * *'
 permissions:
   contents: write
-concurrency:
-  group: qwen4
-  cancel-in-progress: false
+# no shared concurrency group: a stuck "in_progress" run must not block the next start
 
 jobs:
   serve:
