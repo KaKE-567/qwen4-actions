@@ -62,6 +62,9 @@ jobs:
             -c 8192 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
             > $HOME/server.log 2>&1 &
           echo $! > $HOME/server.pid
+          curl -sL --retry 3 -o $HOME/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x $HOME/cloudflared
+          $HOME/cloudflared --version
           # tunnel: cloudflared quick tunnel over HTTP/2 (QUIC is flaky on Actions), verified end-to-end, with retries
           URLFILE=$HOME/url.txt; rm -f $URLFILE
           # verify: does $1/health return the llama-server health json through the tunnel?
