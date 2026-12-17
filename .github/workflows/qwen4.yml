@@ -101,8 +101,10 @@ jobs:
               -R 80:127.0.0.1:9931 nokey@localhost.run > $HOME/ssh_tunnel.log 2>&1 &
             local u=""
             for i in $(seq 1 30); do
-              u=$(grep -oE 'https://[a-z0-9-]+\.(lhr\.life|localhost\.run)' $HOME/ssh_tunnel.log | grep -v 'admin\.' | grep -v 'localhost\.run/?' | head -1)
-              [ -n "$u" ] && break
+              # localhost.run prints e.g. "4953dead35255b.app.lhr.life tunneled with tls termination, https://4953dead35255b.app.lhr.life"
+              # or "https://xyz.lhr.life" - take the first *.lhr.life / *.localhost.run hostname that is not admin
+              u=$(grep -oE '[a-z0-9-]+\.(app\.)?(lhr\.life|localhost\.run)' $HOME/ssh_tunnel.log | grep -v '^admin\.' | grep -v 'localhost\.run$' | head -1)
+              [ -n "$u" ] && u="https://$u" && break
               sleep 2
             done
             echo "ssh tunnel url: ${u:-NONE}"
@@ -110,14 +112,33 @@ jobs:
             tail -20 $HOME/ssh_tunnel.log | sed 's/^/  ssh: /'
             return 1
           }
+          try_pinggy() {
+            pkill -f "ssh.*pinggy" 2>/dev/null || true
+            rm -f $HOME/pinggy.log
+            nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -p 443 -R0:127.0.0.1:9931 a.pinggy.io > $HOME/pinggy.log 2>&1 &
+            local u=""
+            for i in $(seq 1 30); do
+              u=$(grep -oE 'https://[a-z0-9-]+\.(pinggy\.link|pinggy\.online|a\.pinggy\.io)' $HOME/pinggy.log | head -1)
+              [ -n "$u" ] && break
+              sleep 2
+            done
+            echo "pinggy url: ${u:-NONE}"
+            if [ -n "$u" ] && check_url "$u"; then echo "$u" > $URLFILE; return 0; fi
+            tail -20 $HOME/pinggy.log | sed 's/^/  pg: /'
+            return 1
+          }
           URL=""
-          for attempt in 1 2 3; do
+          for attempt in 1 2; do
             echo "tunnel attempt $attempt (cloudflared)"
             try_cloudflared && break
           done
           if [ ! -s $URLFILE ]; then
-            echo "cloudflared failed, trying ssh fallback"
+            echo "cloudflared failed, trying ssh fallback (localhost.run)"
             try_ssh_tunnel || true
+          fi
+          if [ ! -s $URLFILE ]; then
+            echo "localhost.run failed, trying pinggy"
+            try_pinggy || true
           fi
           [ -s $URLFILE ] && URL=$(cat $URLFILE)
           echo "=========================================="
