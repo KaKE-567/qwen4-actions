@@ -44,9 +44,10 @@ jobs:
       - name: Download model
         run: |
           mkdir -p $GITHUB_WORKSPACE/model
-          BASE=https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/resolve/main/unsloth/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-0000
-          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/shard1.gguf ${BASE}1-of-00002.gguf
-          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/shard2.gguf ${BASE}2-of-00002.gguf
+          BASE=https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/resolve/main/unsloth/UD-IQ1_S
+          N=Qwen4-35B-A3B-UD-IQ1_S
+          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/${N}-00001-of-00002.gguf ${BASE}/${N}-00001-of-00002.gguf
+          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/${N}-00002-of-00002.gguf ${BASE}/${N}-00002-of-00002.gguf
           ls -la $GITHUB_WORKSPACE/model/
           df -h / $GITHUB_WORKSPACE
 
@@ -56,7 +57,7 @@ jobs:
         run: |
           echo "::add-mask::$QWEN_KEY"
           export LD_LIBRARY_PATH=$HOME/ll
-          nohup $HOME/ll/llama-server -m $GITHUB_WORKSPACE/model/shard1.gguf \
+          nohup $HOME/ll/llama-server -m $GITHUB_WORKSPACE/model/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf \
             --host 127.0.0.1 --port 9931 --api-key "$QWEN_KEY" --alias qwen4-uncensored \
             -c 8192 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
             > $HOME/server.log 2>&1 &
