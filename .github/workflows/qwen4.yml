@@ -1,0 +1,100 @@
+name: qwen4
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: qwen4
+  cancel-in-progress: false
+
+jobs:
+  serve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk + show space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/share/powershell /usr/share/swift 2>/dev/null || true
+          df -h / /mnt 2>/dev/null || df -h
+
+      - name: Swap
+        run: |
+          avail() { df --output=avail -BG "$1" 2>/dev/null | tail -1 | tr -dc '0-9'; }
+          A_MNT=$( [ -d /mnt ] && avail /mnt || echo 0 ); A_MNT=${A_MNT:-0}
+          if [ "$A_MNT" -gt 30 ]; then SWAPDIR=/mnt; SWAPGB=16; else SWAPDIR=/; SWAPGB=8; fi
+          sudo fallocate -l ${SWAPGB}G $SWAPDIR/swapfile || sudo dd if=/dev/zero of=$SWAPDIR/swapfile bs=1M count=$((SWAPGB*1024)) status=none
+          sudo chmod 600 $SWAPDIR/swapfile
+          sudo mkswap $SWAPDIR/swapfile >/dev/null
+          sudo swapon $SWAPDIR/swapfile
+          sudo sysctl -w vm.swappiness=30 >/dev/null
+          free -h
+          df -h /
+
+      - name: Install llama.cpp
+        run: |
+          mkdir -p $HOME/ll && cd $HOME/ll
+          curl -sL -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-ubuntu-x64.tar.gz
+          tar xzf llama.tar.gz --strip-components=1
+          ./llama-server --version
+
+      - name: Download model
+        run: |
+          avail() { df --output=avail -BG "$1" 2>/dev/null | tail -1 | tr -dc '0-9'; }
+          mkdir -p $HOME/q4/model
+          A_MNT=$( [ -d /mnt ] && avail /mnt || echo 0 ); A_MNT=${A_MNT:-0}
+          if [ "$A_MNT" -ge 14 ]; then D2=/mnt/q4/model; mkdir -p $D2; else D2=$HOME/q4/model; fi
+          echo "shard1 -> $HOME/q4/model, shard2 -> $D2"
+          BASE=https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/resolve/main/unsloth/UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-0000
+          curl -sL --retry 5 -C - -o $HOME/q4/model/shard1.gguf ${BASE}1-of-00002.gguf
+          curl -sL --retry 5 -C - -o $D2/shard2.gguf ${BASE}2-of-00002.gguf
+          ln -sf $D2/shard2.gguf $HOME/q4/model/shard2.gguf
+          ls -la $HOME/q4/model/
+          df -h / /mnt 2>/dev/null || df -h
+
+      - name: Serve + tunnel
+        env:
+          QWEN_KEY: ${{ secrets.QWEN_KEY }}
+        run: |
+          echo "::add-mask::$QWEN_KEY"
+          export LD_LIBRARY_PATH=$HOME/ll
+          nohup $HOME/ll/llama-server -m $HOME/q4/model/shard1.gguf \
+            --host 127.0.0.1 --port 9931 --api-key "$QWEN_KEY" --alias qwen4-uncensored \
+            -c 8192 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
+            > $HOME/server.log 2>&1 &
+          echo $! > $HOME/server.pid
+          curl -sL -o $HOME/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x $HOME/cloudflared
+          nohup $HOME/cloudflared tunnel --url http://127.0.0.1:9931 --no-autoupdate > $HOME/tunnel.log 2>&1 &
+          URL=""
+          for i in $(seq 1 40); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' $HOME/tunnel.log | head -1)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          echo "=========================================="
+          echo "URL: $URL"
+          echo "=========================================="
+          if [ -n "$URL" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git pull --rebase || true
+            printf '{"url":"%s"}\n' "$URL" > connection.json
+            git add connection.json
+            git commit -m "update connection url" || true
+            git push || true
+          fi
+          # wait for model to load
+          echo "waiting for model load..."
+          for i in $(seq 1 120); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9931/health || true)
+            if [ "$code" = "200" ]; then echo "SERVER READY after $((i*10))s"; break; fi
+            if ! kill -0 $(cat $HOME/server.pid) 2>/dev/null; then echo "SERVER DIED:"; tail -60 $HOME/server.log; exit 1; fi
+            sleep 10
+          done
+          tail -5 $HOME/server.log
+          # keep alive: stream server log
+          tail -f $HOME/server.log
