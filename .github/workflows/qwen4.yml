@@ -62,18 +62,69 @@ jobs:
             -c 8192 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
             > $HOME/server.log 2>&1 &
           echo $! > $HOME/server.pid
-          curl -sL -o $HOME/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x $HOME/cloudflared
-          nohup $HOME/cloudflared tunnel --url http://127.0.0.1:9931 --no-autoupdate > $HOME/tunnel.log 2>&1 &
+          # tunnel: cloudflared quick tunnel over HTTP/2 (QUIC is flaky on Actions), verified end-to-end, with retries
+          make_tunnel() {
+            pkill -f cloudflared 2>/dev/null || true
+            pkill -f "ssh.*localhost.run" 2>/dev/null || true
+            sleep 1
+            rm -f $HOME/tunnel.log
+            nohup $HOME/cloudflared tunnel --url http://127.0.0.1:9931 --no-autoupdate --protocol http2 --edge-ip-version 4 > $HOME/tunnel.log 2>&1 &
+            TUNPID=$!
+            local u=""
+            for i in $(seq 1 30); do
+              u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' $HOME/tunnel.log | head -1)
+              [ -n "$u" ] && break
+              sleep 2
+            done
+            if [ -n "$u" ]; then
+              for i in $(seq 1 15); do
+                code=$(curl -s -m 8 -o /dev/null -w '%{http_code}' "$u/health" || true)
+                if [ "$code" != "000" ]; then echo "cloudflared OK: $u (http $code)"; echo "$u"; return 0; fi
+                sleep 3
+              done
+              echo "cloudflared URL did not resolve/reach: $u"
+              tail -15 $HOME/tunnel.log | sed 's/^/  cf: /'
+            else
+              echo "cloudflared printed no URL"; tail -15 $HOME/tunnel.log | sed 's/^/  cf: /'
+            fi
+            kill $TUNPID 2>/dev/null || true
+            return 1
+          }
+          make_tunnel_ssh() {
+            rm -f $HOME/ssh_tunnel.log
+            nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes \
+              -R 80:127.0.0.1:9931 nokey@localhost.run > $HOME/ssh_tunnel.log 2>&1 &
+            local u=""
+            for i in $(seq 1 30); do
+              u=$(grep -oE 'https://[a-z0-9-]+\.(lhr\.life|localhost\.run)' $HOME/ssh_tunnel.log | head -1)
+              [ -n "$u" ] && break
+              sleep 2
+            done
+            if [ -n "$u" ]; then
+              for i in $(seq 1 15); do
+                code=$(curl -s -m 8 -o /dev/null -w '%{http_code}' "$u/health" || true)
+                if [ "$code" != "000" ]; then echo "ssh tunnel OK: $u (http $code)"; echo "$u"; return 0; fi
+                sleep 3
+              done
+            fi
+            tail -15 $HOME/ssh_tunnel.log | sed 's/^/  ssh: /'
+            return 1
+          }
           URL=""
-          for i in $(seq 1 40); do
-            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' $HOME/tunnel.log | head -1)
-            [ -n "$URL" ] && break
-            sleep 2
+          for attempt in 1 2 3; do
+            echo "tunnel attempt $attempt (cloudflared)"
+            URL=$(make_tunnel | tail -1)
+            case "$URL" in https://*) break;; *) URL="";; esac
           done
+          if [ -z "$URL" ]; then
+            echo "cloudflared failed, trying ssh fallback"
+            URL=$(make_tunnel_ssh | tail -1)
+            case "$URL" in https://*) ;; *) URL="";; esac
+          fi
           echo "=========================================="
           echo "URL: $URL"
           echo "=========================================="
+          if [ -z "$URL" ]; then echo "NO WORKING TUNNEL"; tail -30 $HOME/tunnel.log; exit 1; fi
           if [ -n "$URL" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
