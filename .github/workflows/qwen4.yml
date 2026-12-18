@@ -39,13 +39,11 @@ jobs:
           tar xzf llama.tar.gz --strip-components=1
           ./llama-server --version
 
-      - name: Download model
+      - name: Download model (9B abliterated Q4_K_M, 5.6 GB)
         run: |
           mkdir -p $GITHUB_WORKSPACE/model
-          BASE=https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/resolve/main/unsloth/UD-IQ1_S
-          N=Qwen4-35B-A3B-UD-IQ1_S
-          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/${N}-00001-of-00002.gguf ${BASE}/${N}-00001-of-00002.gguf
-          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/${N}-00002-of-00002.gguf ${BASE}/${N}-00002-of-00002.gguf
+          N=Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf
+          curl -sL --retry 5 -C - -o $GITHUB_WORKSPACE/model/$N https://huggingface.co/mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF/resolve/main/$N
           ls -la $GITHUB_WORKSPACE/model/
           df -h / $GITHUB_WORKSPACE
 
@@ -55,9 +53,9 @@ jobs:
         run: |
           echo "::add-mask::$QWEN_KEY"
           export LD_LIBRARY_PATH=$HOME/ll
-          nohup $HOME/ll/llama-server -m $GITHUB_WORKSPACE/model/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf \
+          nohup $HOME/ll/llama-server -m $GITHUB_WORKSPACE/model/Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf \
             --host 127.0.0.1 --port 9931 --api-key "$QWEN_KEY" --alias qwen4-uncensored \
-            -c 131072 --reasoning-budget 0 -t 4 --spec-type draft-mtp --spec-draft-n-max 3 \
+            -c 16384 --reasoning-budget 0 -t 4 -fa on \
             > $HOME/server.log 2>&1 &
           echo $! > $HOME/server.pid
           curl -sL --retry 3 -o $HOME/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
